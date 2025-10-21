@@ -1,0 +1,309 @@
+Question 1: Total Sales Revenue by Product
+Task:
+Write a SQL query that computes the total revenue for each product. Revenue is defined as the sum of (quantity × price) from all associated order items. Your result should include the product ID, product name, and total revenue, sorted in descending order of revenue.
+
+ANS: SELECT 
+    p.id AS product_id,
+    p.name AS product_name,
+    SUM(oi.quantity * oi.price) AS total_revenue
+FROM products p
+LEFT JOIN order_items oi ON p.id = oi.product_id
+GROUP BY p.id, p.name
+ORDER BY total_revenue DESC;
+
+Question 2: Top Customers by Spending
+
+Write a SQL query to identify the top 5 customers based on total spending. Calculate each customer's total spending by summing up the value of all their orders (i.e., the sum of quantity × price for each order item). Return the customer ID, name, and total spending.
+
+ANS: SELECT 
+    c.id AS customer_id,
+    c.name AS customer_name,
+    SUM(oi.quantity * oi.price) AS total_spending
+FROM customers c
+JOIN orders o ON c.id = o.customer_id
+JOIN order_items oi ON o.id = oi.order_id
+GROUP BY c.id, c.name
+ORDER BY total_spending DESC
+LIMIT 5;
+
+Question 3: Average Order Value per Customer
+Write a SQL query that calculates the average order value for each customer who has placed at least one order. The average order value should be computed as the total amount for an order divided by the number of orders for that customer. Return the customer ID, name, and average order value, sorted by average order value in descending order.
+
+ANS: SELECT 
+    c.id AS customer_id,
+    c.name AS customer_name,
+    AVG(order_totals.order_total) AS average_order_value
+FROM customers c
+JOIN (
+    SELECT 
+        o.customer_id,
+        o.id AS order_id,
+        SUM(oi.quantity * oi.price) AS order_total
+    FROM orders o
+    JOIN order_items oi ON o.id = oi.order_id
+    GROUP BY o.customer_id, o.id
+) AS order_totals ON c.id = order_totals.customer_id
+GROUP BY c.id, c.name
+ORDER BY average_order_value DESC;
+
+Question 4: Recent Orders
+Write a SQL query to list all orders placed within the last 30 days. For each order, return the order ID, the customer’s name, the order date, and the order status. Use an appropriate join between the orders and customers tables. You may assume the current date is given by NOW().
+
+ANS: SELECT 
+    o.id AS order_id,
+    c.name AS customer_name,
+    o.order_date,
+    o.status
+FROM orders o
+JOIN customers c ON o.customer_id = c.id
+WHERE o.order_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+ORDER BY o.order_date DESC;
+
+Question 5: Running Total of Customer Spending
+
+Using a Common Table Expression (CTE), write a SQL query that returns, for each customer, a list of their orders ordered by order_date along with a running total of spending up to each order. Your output should include:
+Customer ID
+Order ID
+Order Date
+Order Total (the sum of quantity × price for that order)
+Running Total of spending for that customer
+
+ANS: WITH customer_orders AS (
+    SELECT 
+        o.customer_id,
+        o.id AS order_id,
+        o.order_date,
+        SUM(oi.quantity * oi.price) AS order_total
+    FROM orders o
+    JOIN order_items oi ON o.id = oi.order_id
+    GROUP BY o.customer_id, o.id, o.order_date
+)
+SELECT 
+    co.customer_id,
+    co.order_id,
+    co.order_date,
+    co.order_total,
+    SUM(co.order_total) OVER (
+        PARTITION BY co.customer_id 
+        ORDER BY co.order_date 
+        ROWS UNBOUNDED PRECEDING
+    ) AS running_total
+FROM customer_orders co
+ORDER BY co.customer_id, co.order_date;
+
+Question 6: Product Review Summary
+Write a SQL query to generate a summary for each product that includes:
+Product ID
+Product Name
+Average Review Rating
+Total Number of Reviews
+
+ANS: SELECT 
+    p.id AS product_id,
+    p.name AS product_name,
+    AVG(r.rating) AS average_rating,
+    COUNT(r.id) AS total_reviews
+FROM products p
+LEFT JOIN reviews r ON p.id = r.product_id
+GROUP BY p.id, p.name
+ORDER BY average_rating DESC, total_reviews DESC;
+
+Question 7: Customers Without Orders
+Write a SQL query to find all customers who have never placed an order. The output should include the customer ID and customer name.
+ANS: SELECT 
+    c.id AS customer_id,
+    c.name AS customer_name
+FROM customers c
+LEFT JOIN orders o ON c.id = o.customer_id
+WHERE o.id IS NULL;
+
+Question 8: Update Last Purchased Date
+Write a SQL statement (or a series of statements) to update the last_purchased column in the products table. For each product, set the value to the most recent order date from the orders that contain that product.
+Hint: You’ll need to join the order_items and orders tables to retrieve the order date.
+ANS: UPDATE products p
+JOIN (
+    SELECT 
+        oi.product_id,
+        MAX(o.order_date) AS latest_order_date
+    FROM order_items oi
+    JOIN orders o ON oi.order_id = o.id
+    GROUP BY oi.product_id
+) AS latest_orders ON p.id = latest_orders.product_id
+SET p.last_purchased = latest_orders.latest_order_date;
+
+Question 9: Transaction Scenario
+Simulate placing an order by writing a MySQL transaction that does the following:
+
+Deducts the ordered quantity from a product’s stock.
+Inserts a new record in the orders table.
+Inserts one or more records in the order_items table for that order.
+Updates the product’s last_purchased timestamp with the order date.
+Ensure that your transaction includes error handling so that if any part fails, the entire transaction is rolled back. Provide the complete SQL code for the transaction.
+
+ANS: DELIMITER $$
+
+CREATE PROCEDURE create_order(
+    IN p_customer_id INT,
+    IN p_product_id INT,
+    IN p_quantity INT
+)
+BEGIN
+    DECLARE v_order_id INT;
+    DECLARE v_product_price DECIMAL(10,2);
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+
+    -- Get product price
+    SELECT price INTO v_product_price
+    FROM products
+    WHERE id = p_product_id;
+
+    -- Deduct stock
+    UPDATE products
+    SET stock = stock - p_quantity
+    WHERE id = p_product_id;
+
+    -- Check stock
+    IF (SELECT stock FROM products WHERE id = p_product_id) < 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Insufficient stock';
+    END IF;
+
+    -- Insert order
+    INSERT INTO orders (customer_id, order_date, status)
+    VALUES (p_customer_id, NOW(), 'pending');
+
+    SET v_order_id = LAST_INSERT_ID();
+
+    -- Insert order items
+    INSERT INTO order_items (order_id, product_id, quantity, price)
+    VALUES (v_order_id, p_product_id, p_quantity, v_product_price);
+
+    -- Update last purchased
+    UPDATE products
+    SET last_purchased = NOW()
+    WHERE id = p_product_id;
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+Question 10: Query Optimization and Indexing
+Choose one of the queries you wrote above and answer the following:
+
+Describe how you would use the EXPLAIN statement to analyze its performance.
+Suggest any indexing or query refactoring improvements that could optimize its execution.
+ANS: EXPLAIN SELECT 
+    c.id AS customer_id,
+    c.name AS customer_name,
+    SUM(oi.quantity * oi.price) AS total_spending
+FROM customers c
+JOIN orders o ON c.id = o.customer_id
+JOIN order_items oi ON o.id = oi.order_id
+GROUP BY c.id, c.name
+ORDER BY total_spending DESC
+LIMIT 5;
+
+Performance Analysis:
+
+The query involves joins across three tables with aggregation
+
+Without indexes, it would perform full table scans
+
+Recommended Indexes:
+
+CREATE INDEX idx_orders_customer_id ON orders(customer_id);
+CREATE INDEX idx_order_items_order_id ON order_items(order_id);
+CREATE INDEX idx_order_items_order_product ON order_items(order_id, product_id, quantity, price);
+
+Query Refactoring:
+The original query is already optimized, but we could pre-aggregate order totals:
+
+
+WITH order_totals AS (
+    SELECT 
+        order_id,
+        SUM(quantity * price) AS order_total
+    FROM order_items
+    GROUP BY order_id
+)
+SELECT 
+    c.id AS customer_id,
+    c.name AS customer_name,
+    SUM(ot.order_total) AS total_spending
+FROM customers c
+JOIN orders o ON c.id = o.customer_id
+JOIN order_totals ot ON o.id = ot.order_id
+GROUP BY c.id, c.name
+ORDER BY total_spending DESC
+LIMIT 5;
+
+Question 11: Query Optimization Challenge
+
+The following query is designed to calculate the total amount each customer has spent. It uses subqueries and the IN clause to aggregate order items, but it may not perform well on large datasets.
+
+
+-- Unoptimized Query
+SELECT 
+    c.id AS customer_id, 
+    c.name,
+    (SELECT SUM(oi.quantity * oi.price)
+     FROM order_items oi
+     WHERE oi.order_id IN (
+         SELECT o.id
+         FROM orders o
+         WHERE o.customer_id = c.id
+     )
+    ) AS total_spent
+FROM customers c
+WHERE c.id IN (SELECT DISTINCT customer_id FROM orders)
+ORDER BY total_spent DESC;
+
+ANS: 
+-- Optimized version using JOINs instead of subqueries
+SELECT 
+    c.id AS customer_id, 
+    c.name,
+    COALESCE(SUM(oi.quantity * oi.price), 0) AS total_spent
+FROM customers c
+LEFT JOIN orders o ON c.id = o.customer_id
+LEFT JOIN order_items oi ON o.id = oi.order_id
+GROUP BY c.id, c.name
+HAVING total_spent > 0  -- Only customers who have spent money
+ORDER BY total_spent DESC;
+
+Further optimization with pre-aggregation:
+
+-- Even more optimized with pre-aggregated order totals
+WITH order_totals AS (
+    SELECT 
+        oi.order_id,
+        SUM(oi.quantity * oi.price) AS order_total
+    FROM order_items oi
+    GROUP BY oi.order_id
+),
+customer_totals AS (
+    SELECT 
+        o.customer_id,
+        SUM(ot.order_total) AS total_spent
+    FROM orders o
+    JOIN order_totals ot ON o.id = ot.order_id
+    GROUP BY o.customer_id
+)
+SELECT 
+    c.id AS customer_id,
+    c.name,
+    ct.total_spent
+FROM customers c
+JOIN customer_totals ct ON c.id = ct.customer_id
+ORDER BY ct.total_spent DESC;
+
+
+
+
